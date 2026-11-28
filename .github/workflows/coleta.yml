@@ -1,17 +1,16 @@
 name: coleta
 
-# A cada 3 h, no minuto 23 (UTC): 00:23, 03:23, ..., 21:23. No Rio são 3 h a menos.
-# Minuto quebrado porque na hora cheia todo mundo agenda e o GitHub atrasa ou descarta.
-# O próprio coletor.rodar decide o que entra em cada horário (CHM 09h/21h, diárias 09h).
+# Disparado a cada 3 h pelo crontab do Pi (pi/disparar_coleta.sh), via API.
+# O schedule do GitHub saiu em 28/11/2026: de 14 execuções marcadas rodaram 5, todas
+# com 2–3 h de atraso. A coleta continua aqui no runner; o Pi só aperta o botão.
+# O próprio coletor.rodar decide o que está vencido (CHM 09h/21h UTC, diárias 09h UTC).
 on:
-  schedule:
-    - cron: "23 */3 * * *"
   workflow_dispatch:
     inputs:
       todas:
-        description: "Coletar todas as fontes, ignorando o horário"
+        description: "Coletar todas as fontes, vencidas ou não"
         type: boolean
-        default: true
+        default: false
 
 # Só lê o código: a coleta grava no R2, nunca no repositório.
 permissions:
