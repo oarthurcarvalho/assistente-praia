@@ -50,6 +50,22 @@ def test_429_tres_vezes_levanta():
     assert len(chamadas) == 3
 
 
+def test_429_espera_o_minuto_ou_o_retry_after(monkeypatch):
+    esperas = []
+    monkeypatch.setattr("coletor.rede.time.sleep", esperas.append)
+
+    def tratador(request):
+        if len(esperas) == 0:
+            return httpx.Response(429)  # sem Retry-After: 60 s
+        if len(esperas) == 1:
+            return httpx.Response(429, headers={"Retry-After": "900"})  # longo demais: teto
+        return httpx.Response(200)
+
+    cliente = httpx.Client(transport=httpx.MockTransport(tratador))
+    assert rede.baixar("https://x.test/", cliente).status_code == 200
+    assert esperas == [rede.ESPERA_429_S, rede.ESPERA_MAXIMA_S]
+
+
 def test_erro_de_rede_e_depois_200():
     cliente, chamadas = cliente_com([httpx.ConnectError("caiu"), 200])
     assert rede.baixar("https://x.test/", cliente).status_code == 200

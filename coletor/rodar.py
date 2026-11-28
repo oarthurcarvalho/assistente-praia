@@ -97,6 +97,15 @@ def guardar_envelope(envelope: dict, agora: datetime, salvar) -> dict:
     }
 
 
+def descrever_erro(erro: Exception) -> str:
+    """Erro HTTP vira "status host/caminho: corpo"; o corpo diz o motivo (ex.: qual limite)."""
+    if isinstance(erro, httpx.HTTPStatusError):
+        url = erro.request.url
+        corpo = erro.response.text.strip()[:200]
+        return f"HTTP {erro.response.status_code} {url.host}{url.path}: {corpo}"
+    return repr(erro)[:300]
+
+
 def tentar(fonte: str, etapa) -> list[dict]:
     """Roda uma fonte isolada: qualquer erro vira uma linha "falha" no log e segue.
 
@@ -108,7 +117,7 @@ def tentar(fonte: str, etapa) -> list[dict]:
         resultado = etapa()
         resultados = resultado if isinstance(resultado, list) else [resultado]
     except Exception as erro:
-        resultados = [{"fonte": fonte, "status": "falha", "erro": repr(erro)[:300]}]
+        resultados = [{"fonte": fonte, "status": "falha", "erro": descrever_erro(erro)}]
     ms = round((time.perf_counter() - inicio) * 1000)
     return [{**r, "ms": ms} for r in resultados]
 

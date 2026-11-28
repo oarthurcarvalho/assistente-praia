@@ -109,7 +109,7 @@ def test_fonte_que_falha_nao_derruba_as_outras(tmp_path):
 
     por_fonte = {r["fonte"]: r for r in resultados}
     assert por_fonte["boia_rj4"]["status"] == "falha"
-    assert "404" in por_fonte["boia_rj4"]["erro"]
+    assert por_fonte["boia_rj4"]["erro"].startswith("HTTP 404 simcosta.furg.br/api/intrans_data")
     assert por_fonte["ioc_niteroi"]["status"] == "ok"  # veio depois e gravou
     assert rodar.codigo_de_saida(resultados) == 1
     assert json.loads(armazem.ler(chave_log))["contagem"] == {"ok": 7, "falha": 1}
