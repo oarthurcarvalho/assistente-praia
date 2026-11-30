@@ -5,7 +5,7 @@ import httpx
 import pytest
 from botocore.exceptions import ClientError
 
-from coletor import rodar
+from coletor import alertas, rodar
 from coletor.armazenamento import R2, Local, ler_estado
 from coletor.execucao import CHAVE_HASHES
 from coletor.observacoes import JANELA, buscar_boia, buscar_ioc
@@ -117,7 +117,7 @@ def test_fonte_que_falha_nao_derruba_as_outras(tmp_path):
     assert por_fonte["boia_rj4"]["status"] == "falha"
     assert por_fonte["boia_rj4"]["erro"].startswith("HTTP 404 simcosta.furg.br/api/intrans_data")
     assert por_fonte["ioc_niteroi"]["status"] == "ok"  # veio depois e gravou
-    assert rodar.codigo_de_saida(resultados) == 1
+    assert rodar.codigo_de_saida(resultados) == 0  # falha isolada não é alerta
     assert json.loads(armazem.ler(chave_log))["contagem"] == {"ok": 7, "falha": 1}
 
 
@@ -229,3 +229,70 @@ def test_tabela_do_step_summary_mostra_a_falha():
     assert "| openmeteo_mar | ok | 2.0 | 900 | `raw/x` |" in tabela
     assert "| boia_rj4 | falha | 0.0 | 80 | `HTTPStatusError('404')` |" in tabela
     assert tabela.rstrip().endswith("`execucoes/dt=2026-11-28/092305.json`")
+
+
+def test_falha_isolada_fica_no_log_e_fonte_parada_vira_alerta():
+    agora = em("30T12:23")
+    ultimas = {
+        "openmeteo_tempo_mar": em("30T09:23").isoformat(),  # 3 h: normal
+        "openmeteo_mar": em("29T21:23").isoformat(),  # 15 h: 5 execuções sem previsão
+        "boia_rj4": em("28T12:01").isoformat(),  # 48 h: o SiMCosta fora desde 28/11
+        "ioc_niteroi": em("29T09:23").isoformat(),  # 27 h: dentro das 36 h
+    }
+    linhas = alertas.atrasadas(agora, ultimas)
+    assert {r["fonte"]: r["motivo"] for r in linhas} == {
+        "openmeteo_mar": "sem coleta boa há 15 h",
+        "boia_rj4": "sem coleta boa há 48 h",
+    }
+    assert alertas.atrasadas(agora, {}) == []  # sem histórico não há atraso
+
+    falha = {"fonte": "boia_rj4", "status": "falha", "erro": "HTTP 502"}
+    assert rodar.codigo_de_saida([falha]) == 0
+    assert rodar.codigo_de_saida([falha, *linhas]) == 1
+    assert rodar.codigo_de_saida([{"fonte": "estado", "status": "falha", "erro": "x"}]) == 1
+
+
+def test_execucao_grava_a_hora_de_toda_fonte_e_avisa_a_parada(tmp_path):
+    armazem = Local(tmp_path)
+    rodar.rodar(fontes_falsas(), armazem, relogio=relogio_fixo())
+    ultimas = ler_estado(armazem, rodar.CHAVE_ULTIMAS)
+    assert {"openmeteo_mar", "boia_rj4", rodar.EXECUCAO} <= set(ultimas)
+
+    # 2 dias depois, com a boia caída o tempo todo: a falha de agora vira alerta
+    resultados, chave_log = rodar.rodar(
+        fontes_falsas(falhar="simcosta.furg.br"),
+        armazem,
+        todas=True,
+        relogio=relogio_fixo(AGORA + timedelta(days=2)),
+    )
+    status = [(r["fonte"], r["status"]) for r in resultados]
+    assert ("boia_rj4", "falha") in status and ("boia_rj4", "atrasada") in status
+    assert rodar.codigo_de_saida(resultados) == 1
+    assert json.loads(armazem.ler(chave_log))["contagem"]["atrasada"] == 1
+
+
+def test_reserva_so_coleta_se_ninguem_coletou_nas_ultimas_3_horas(tmp_path):
+    armazem = Local(tmp_path)
+    rodar.rodar(fontes_falsas(), armazem, relogio=relogio_fixo())  # o Pi às 09:23
+
+    # a reserva das 09:23 chegou às 11:40: o Pi já coletou, não repete
+    duas_h = relogio_fixo(AGORA + timedelta(hours=2, minutes=17))
+    resultados, chave_log = rodar.rodar(fontes_falsas(), armazem, reserva=True, relogio=duas_h)
+    assert [r["status"] for r in resultados] == ["dispensada"] and chave_log is None
+    assert rodar.codigo_de_saida(resultados) == 0  # ping normal: o Pi está em dia
+
+    # o Pi caiu: a reserva chega 5 h depois da última coleta e coleta
+    cinco_h = relogio_fixo(AGORA + timedelta(hours=5))
+    resultados, chave_log = rodar.rodar(fontes_falsas(), armazem, reserva=True, relogio=cinco_h)
+    assert {r["fonte"] for r in resultados} >= {"openmeteo_mar", "avisos_omm"}
+    assert chave_log is not None
+
+
+def test_anotacao_do_actions_numa_linha_so():
+    erro = {"fonte": "boia_rj4", "status": "falha", "erro": "HTTP 502 x: <html>\n<body>"}
+    assert rodar.anotacao(erro) == "::warning title=boia_rj4::HTTP 502 x: <html> <body>"
+    parada = {"fonte": "boia_rj4", "status": "atrasada", "motivo": "sem coleta boa há 48 h"}
+    assert rodar.anotacao(parada) == "::error title=boia_rj4::sem coleta boa há 48 h"
+    linha = rodar.tabela_markdown([parada], None)
+    assert "| boia_rj4 | atrasada | 0.0 | 0 | `sem coleta boa há 48 h` |" in linha
+    assert "log: `nenhum`" in linha

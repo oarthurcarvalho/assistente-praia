@@ -1,14 +1,23 @@
 name: coleta
 
-# Disparado a cada 3 h pelo crontab do Pi (pi/disparar_coleta.sh), via API.
-# O schedule do GitHub saiu em 28/11/2026: de 14 execuções marcadas rodaram 5, todas
-# com 2–3 h de atraso. A coleta continua aqui no runner; o Pi só aperta o botão.
+# Dois disparadores, a cada 3 h:
+#   1. o crontab do Pi (pi/disparar_coleta.sh), via API: pontual, no minuto 23;
+#   2. o schedule do GitHub, de reserva: chega 2–3 h atrasado e às vezes nem chega
+#      (5 de 14 em 27–28/11). Só coleta se o Pi não coletou nas últimas 3 h (--reserva).
+# Foi o que faltou em 29/11: o Wi-Fi do Pi travou às 06:13 e ficaram 15 h sem coleta.
+# O GitHub desliga o schedule de repositório público sem commit por 60 dias.
 # O próprio coletor.rodar decide o que está vencido (CHM 09h/21h UTC, diárias 09h UTC).
 on:
+  schedule:
+    - cron: "23 */3 * * *"
   workflow_dispatch:
     inputs:
       todas:
         description: "Coletar todas as fontes, vencidas ou não"
+        type: boolean
+        default: false
+      testar_alerta:
+        description: "Falha de propósito depois de coletar (testa o email do healthchecks)"
         type: boolean
         default: false
 
@@ -26,6 +35,8 @@ jobs:
   coleta:
     runs-on: ubuntu-latest
     timeout-minutes: 10 # uma execução completa leva ~15 s; 10 min só se algo travar
+    env:
+      EXECUCAO_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
       - uses: actions/checkout@v5
 
@@ -39,6 +50,7 @@ jobs:
 
       # As chaves entram só neste passo. Nunca dar echo nelas: o GitHub mascara o valor
       # exato do Secret, mas não um pedaço dele nem uma versão transformada.
+      # Saída ≠ 0 só em alerta (fonte atrasada, estado não gravado ou erro inesperado).
       - name: coletar
         env:
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -46,4 +58,26 @@ jobs:
           R2_ENDPOINT: ${{ vars.R2_ENDPOINT }}
           R2_BUCKET: ${{ vars.R2_BUCKET }}
           TODAS: ${{ inputs.todas && '--todas' || '' }}
-        run: python -m coletor.rodar $TODAS
+          RESERVA: ${{ github.event_name == 'schedule' && '--reserva' || '' }}
+        run: python -m coletor.rodar $TODAS $RESERVA
+
+      - name: falha provocada (teste do alerta)
+        if: inputs.testar_alerta
+        run: exit 1
+
+      # healthchecks.io: ping a cada execução. Sem ping em 3 h + 3 h -> email.
+      # /fail -> email na hora. O corpo é o link desta execução, que vai no email.
+      # continue-on-error: se o ping cair, quem avisa é a falta dele, não um job vermelho.
+      - name: avisar healthchecks (ok)
+        if: success()
+        continue-on-error: true
+        env:
+          HEALTHCHECKS_URL: ${{ secrets.HEALTHCHECKS_URL }}
+        run: curl -fsS -m 10 --retry 3 -o /dev/null --data-raw "$EXECUCAO_URL" "$HEALTHCHECKS_URL"
+
+      - name: avisar healthchecks (falha)
+        if: failure() || cancelled()
+        continue-on-error: true
+        env:
+          HEALTHCHECKS_URL: ${{ secrets.HEALTHCHECKS_URL }}
+        run: curl -fsS -m 10 --retry 3 -o /dev/null --data-raw "$EXECUCAO_URL" "$HEALTHCHECKS_URL/fail"

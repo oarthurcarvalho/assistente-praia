@@ -1,8 +1,9 @@
-"""Uma execução completa do coletor: cada fonte no seu try, 1 log, saída ≠ 0 se algo falhou.
+"""Uma execução completa do coletor: cada fonte no seu try, 1 log, saída ≠ 0 se é alerta.
 
     python -m coletor.rodar             # coleta o que está vencido; grava no R2
     python -m coletor.rodar --todas     # tudo agora (workflow_dispatch e teste manual)
     python -m coletor.rodar --local     # grava em dados/ em vez do R2
+    python -m coletor.rodar --reserva   # o schedule do GitHub: só coleta se o Pi não coletou
 
 Toda execução: Open-Meteo (4) e boletins da OMM. Página do CHM: vence às 09h e 21h UTC.
 Boia e marégrafo: vencem às 09h UTC (06h no Rio). Fonte vencida que falha continua
@@ -18,6 +19,7 @@ from datetime import UTC, datetime, timedelta
 import httpx
 from dotenv import load_dotenv
 
+from coletor.alertas import atrasadas
 from coletor.armazenamento import (
     Local,
     chave_bruto,
@@ -36,6 +38,10 @@ from coletor.rede import criar_cliente
 # Fonte que não vai em toda execução -> horários (UTC) em que ela vence.
 PRAZOS = {"avisos_chm": (9, 21), "boia_rj4": (9,), "ioc_niteroi": (9,)}
 CHAVE_ULTIMAS = "estado/ultimas_coletas.json"  # fonte -> início da última coleta que deu certo
+EXECUCAO = "execucao"  # chave do ultimas com o início da última execução que gravou estado
+# A reserva do GitHub chega 2–3 h atrasada. Se o Pi coletou há menos de 3 h, ela não repete
+# a coleta: a foto do Open-Meteo sairia duplicada. Se o Pi caiu, passa de 3 h e ela coleta.
+INTERVALO_RESERVA = timedelta(hours=3)
 SOBRA = timedelta(hours=2)
 JANELA_MAXIMA = timedelta(days=7)
 
@@ -131,11 +137,25 @@ def segunda_chance(resultado: dict, openmeteo) -> dict:
     return {**novo, "primeira_falha": resultado["erro"]}
 
 
-def rodar(cliente: httpx.Client, armazem, todas: bool = False, relogio=agora_utc):
-    """Coleta o que está vencido e grava bruto, estado e log. Devolve (resultados, log)."""
+def reserva_dispensada(agora: datetime, ultimas: dict[str, str]) -> bool:
+    """A execução de reserva é desnecessária se outra rodou há menos de 3 h."""
+    ultima = ultimas.get(EXECUCAO)
+    return ultima is not None and agora - datetime.fromisoformat(ultima) < INTERVALO_RESERVA
+
+
+def rodar(
+    cliente: httpx.Client, armazem, todas: bool = False, reserva: bool = False, relogio=agora_utc
+):
+    """Coleta o que está vencido e grava bruto, estado e log. Devolve (resultados, log).
+
+    Reserva dispensada: não grava nada e devolve log None.
+    """
     inicio = relogio()
-    hashes = ler_estado(armazem, CHAVE_HASHES)  # sem estado (R2 fora) não vale continuar
-    ultimas = ler_estado(armazem, CHAVE_ULTIMAS)
+    ultimas = ler_estado(armazem, CHAVE_ULTIMAS)  # sem estado (R2 fora) não vale continuar
+    if reserva and reserva_dispensada(inicio, ultimas):
+        motivo = f"última execução às {ultimas[EXECUCAO]}"
+        return [{"fonte": "reserva", "status": "dispensada", "motivo": motivo}], None
+    hashes = ler_estado(armazem, CHAVE_HASHES)
     pendentes = vencidas(inicio, ultimas, todas)
     praias = carregar_praias()
 
@@ -171,9 +191,12 @@ def rodar(cliente: httpx.Client, armazem, todas: bool = False, relogio=agora_utc
     ]
 
     # Só a fonte que deu certo sai da fila; a que falhou fica vencida para a próxima.
+    # Todas entram (não só as de PRAZOS): o alerta mede há quanto tempo cada uma não vem.
     for r in resultados:
-        if r["fonte"] in PRAZOS and r["status"] in ("ok", "sem_mudanca"):
+        if r["status"] in ("ok", "sem_mudanca"):
             ultimas[r["fonte"]] = inicio.isoformat()
+    ultimas[EXECUCAO] = inicio.isoformat()
+    resultados += atrasadas(inicio, ultimas)  # viram linhas do log e decidem o alerta
 
     # Estado só no fim, depois de todo bruto gravado (mesma regra do hash na quinta).
     try:
@@ -186,35 +209,57 @@ def rodar(cliente: httpx.Client, armazem, todas: bool = False, relogio=agora_utc
 
 
 def codigo_de_saida(resultados: list[dict]) -> int:
-    """≠ 0 se alguma fonte falhou: é o que deixa a execução vermelha no Actions."""
-    return 1 if any(r["status"] == "falha" for r in resultados) else 0
+    """≠ 0 só quando é alerta: fonte atrasada ou estado não gravado.
+
+    É o que deixa a execução vermelha no Actions e manda o /fail ao healthchecks.
+    Falha isolada sai 0: aparece no Step Summary e como aviso amarelo na execução.
+    """
+    alerta = any(
+        r["status"] == "atrasada" or (r["fonte"] == "estado" and r["status"] == "falha")
+        for r in resultados
+    )
+    return 1 if alerta else 0
 
 
-def tabela_markdown(resultados: list[dict], chave_log: str) -> str:
+def tabela_markdown(resultados: list[dict], chave_log: str | None) -> str:
     """Resumo para o Step Summary do Actions: dá para ver a execução sem abrir o log."""
     linhas = ["| fonte | status | KB | ms | detalhe |", "|---|---|--:|--:|---|"]
     for r in resultados:
-        detalhe = r.get("erro") or r.get("chave") or ""
+        detalhe = r.get("erro") or r.get("motivo") or r.get("chave") or ""
         kb = f"{r.get('bytes', 0) / 1024:.1f}"
         linhas.append(f"| {r['fonte']} | {r['status']} | {kb} | {r.get('ms', 0)} | `{detalhe}` |")
-    return "\n".join(linhas) + f"\n\nlog: `{chave_log}`\n"
+    return "\n".join(linhas) + f"\n\nlog: `{chave_log or 'nenhum'}`\n"
+
+
+# Comandos do Actions: viram avisos (amarelo) e erros (vermelho) no topo da execução.
+NIVEL_ANOTACAO = {"falha": "warning", "atrasada": "error"}
+
+
+def anotacao(r: dict) -> str:
+    """`::warning title=boia_rj4::HTTP 502 ...` numa linha só (o Actions lê por linha)."""
+    texto = " ".join((r.get("erro") or r.get("motivo") or "").split())
+    return f"::{NIVEL_ANOTACAO[r['status']]} title={r['fonte']}::{texto}"
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m coletor.rodar")
     parser.add_argument("--todas", action="store_true", help="coleta tudo, vencido ou não")
     parser.add_argument("--local", action="store_true", help="grava em dados/ e não no R2")
+    parser.add_argument("--reserva", action="store_true", help="pula se coletou há menos de 3 h")
     args = parser.parse_args(argv)
 
     load_dotenv()  # no PC lê o .env; no Actions não há .env e valem os Secrets
     armazem = Local() if args.local else r2_do_ambiente()
     with criar_cliente() as cliente:
-        resultados, chave_log = rodar(cliente, armazem, todas=args.todas)
+        resultados, chave_log = rodar(cliente, armazem, todas=args.todas, reserva=args.reserva)
 
+    no_actions = os.environ.get("GITHUB_ACTIONS") == "true"
     for r in resultados:
-        detalhe = r.get("chave") or r.get("erro") or ""
+        detalhe = r.get("chave") or r.get("erro") or r.get("motivo") or ""
         tamanho = f"{r.get('bytes', 0):>9} B {r.get('ms', 0):>6} ms"
         print(f"{r['fonte']:20} {r['status']:12} {tamanho}  {detalhe}")
+        if no_actions and r["status"] in NIVEL_ANOTACAO:
+            print(anotacao(r))
     print(f"log: {chave_log}")
 
     resumo = os.environ.get("GITHUB_STEP_SUMMARY")  # só existe dentro do Actions
