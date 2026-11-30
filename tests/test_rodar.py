@@ -15,11 +15,17 @@ PAGINA_OMM = '<a href="https://wwmiws.wmo.int/x/bulletin_download/WWST02_SBBR/22
 PAGINA_CHM = "<p>AVISO NR 813/2026</p><p>MAR GROSSO</p><p>Compartilhe:</p>"
 
 
-def fontes_falsas(falhar: str | None = None):
-    """Um servidor de mentira para todas as fontes; `falhar` responde 404 naquele host."""
+def fontes_falsas(falhar: str | None = None, travar: int = 0):
+    """Um servidor de mentira para todas as fontes; `falhar` responde 404 naquele host.
+
+    `travar`: os primeiros N pedidos ao api.open-meteo.com esgotam o handshake (30/11).
+    """
+    travadas = iter(range(travar))
 
     def tratador(request: httpx.Request) -> httpx.Response:
         host = request.url.host
+        if host == "api.open-meteo.com" and next(travadas, None) is not None:
+            raise httpx.ConnectTimeout("_ssl.c:994: The handshake operation timed out")
         if host == falhar:
             return httpx.Response(404)
         if "open-meteo" in host:
@@ -113,6 +119,18 @@ def test_fonte_que_falha_nao_derruba_as_outras(tmp_path):
     assert por_fonte["ioc_niteroi"]["status"] == "ok"  # veio depois e gravou
     assert rodar.codigo_de_saida(resultados) == 1
     assert json.loads(armazem.ler(chave_log))["contagem"] == {"ok": 7, "falha": 1}
+
+
+def test_open_meteo_que_falhou_ganha_segunda_chance_no_fim(tmp_path, monkeypatch):
+    monkeypatch.setattr("coletor.rede.time.sleep", lambda s: None)
+    cliente = fontes_falsas(travar=3)  # as 3 tentativas do tempo_mar travam; depois passa
+    resultados, _ = rodar.rodar(cliente, Local(tmp_path), relogio=relogio_fixo())
+
+    por_fonte = {r["fonte"]: r for r in resultados}
+    assert por_fonte["openmeteo_tempo_mar"]["status"] == "ok"
+    assert "handshake" in por_fonte["openmeteo_tempo_mar"]["primeira_falha"]
+    assert "primeira_falha" not in por_fonte["openmeteo_tempo_terra"]
+    assert len(resultados) == 8 and rodar.codigo_de_saida(resultados) == 0
 
 
 def test_o_que_ja_foi_coletado_hoje_nao_repete(tmp_path):

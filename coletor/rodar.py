@@ -122,6 +122,15 @@ def tentar(fonte: str, etapa) -> list[dict]:
     return [{**r, "ms": ms} for r in resultados]
 
 
+def segunda_chance(resultado: dict, openmeteo) -> dict:
+    """Refaz uma fonte do Open-Meteo que falhou; guarda o 1º erro no log como evidência."""
+    if resultado["status"] != "falha":
+        return resultado
+    tipo = resultado["fonte"].removeprefix("openmeteo_")
+    (novo,) = tentar(resultado["fonte"], lambda: openmeteo(tipo))
+    return {**novo, "primeira_falha": resultado["erro"]}
+
+
 def rodar(cliente: httpx.Client, armazem, todas: bool = False, relogio=agora_utc):
     """Coleta o que está vencido e grava bruto, estado e log. Devolve (resultados, log)."""
     inicio = relogio()
@@ -152,6 +161,14 @@ def rodar(cliente: httpx.Client, armazem, todas: bool = False, relogio=agora_utc
     for fonte, buscar in (("boia_rj4", buscar_boia), ("ioc_niteroi", buscar_ioc)):
         if fonte in pendentes:
             resultados += tentar(fonte, lambda f=fonte, b=buscar: observacao(f, b))
+
+    # Segunda chance para o Open-Meteo, no fim: em 30/11 o tempo_mar teve o handshake
+    # TLS esgotado 3x seguidas e o tempo_terra, mesmo host, passou logo depois. Previsão
+    # não dá para buscar depois; esperar 3 h pela próxima execução perde a foto.
+    resultados = [
+        segunda_chance(r, openmeteo) if r["fonte"].startswith("openmeteo_") else r
+        for r in resultados
+    ]
 
     # Só a fonte que deu certo sai da fila; a que falhou fica vencida para a próxima.
     for r in resultados:
