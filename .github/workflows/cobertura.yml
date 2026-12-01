@@ -1,0 +1,78 @@
+name: cobertura
+
+# Todo dia às 03h UTC mede o dia anterior a partir dos logs do R2 (execucoes/dt=D/),
+# grava relatorios/cobertura*.csv, faz commit e mostra a tabela no Step Summary.
+# O bloco das 21:23 só fecha às 00:23 do dia seguinte: às 03h o dia anterior está completo.
+# O commit diário também mantém o repositório ativo: o GitHub desliga o schedule (inclusive
+# a reserva do coleta.yml) de repositório público sem commit por 60 dias.
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+    inputs:
+      dias:
+        description: "Dias separados por espaço (AAAA-MM-DD). Vazio = ontem"
+        type: string
+        default: ""
+
+permissions:
+  contents: write # commitar o relatório
+  issues: write # abrir issue quando a cobertura fica abaixo de 90%
+
+concurrency:
+  group: cobertura
+  cancel-in-progress: false
+
+jobs:
+  cobertura:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - run: pip install -r requirements.txt
+
+      - name: medir
+        id: medir
+        env:
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_ENDPOINT: ${{ vars.R2_ENDPOINT }}
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
+          DIAS: ${{ inputs.dias }}
+        run: python -m coletor.cobertura $DIAS
+
+      # O e-mail de bot é o oficial do GitHub Actions: o commit aparece com o avatar dele.
+      # Sem mudança (dia já medido igual), não há commit. O pull antes do push cobre um
+      # commit seu que chegou no meio da execução.
+      - name: commitar relatório
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add relatorios/
+          if git diff --cached --quiet; then
+            echo "relatório sem mudança"
+            exit 0
+          fi
+          git commit -m "cobertura $DIAS"
+          git pull --rebase
+          git push
+        env:
+          DIAS: ${{ steps.medir.outputs.dias }}
+
+      - name: issue se abaixo de 90%
+        if: steps.medir.outputs.abaixo_da_meta != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ABAIXO: ${{ steps.medir.outputs.abaixo_da_meta }}
+          EXECUCAO_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh issue create \
+            --title "cobertura abaixo de 90%: $ABAIXO" \
+            --body "Tabela no Step Summary: $EXECUCAO_URL — histórico em relatorios/cobertura.csv"

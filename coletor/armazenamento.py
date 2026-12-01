@@ -42,6 +42,13 @@ class Local:
         caminho = self.raiz / chave
         return caminho.read_bytes() if caminho.exists() else None
 
+    def listar(self, prefixo: str) -> list[str]:
+        """Chaves que começam com `prefixo`, em ordem (o nome é a hora: ordem = tempo)."""
+        pasta = self.raiz / prefixo
+        if not pasta.is_dir():
+            return []
+        return sorted(str(c.relative_to(self.raiz)) for c in pasta.rglob("*") if c.is_file())
+
 
 class R2:
     """Bucket no Cloudflare R2, pela API do S3. O token só enxerga o praia-raw."""
@@ -61,6 +68,17 @@ class R2:
                 return None  # 1ª execução: ainda não há estado
             raise  # sem permissão, bucket errado...: isso é falha, não "vazio"
         return objeto["Body"].read()
+
+    def listar(self, prefixo: str) -> list[str]:
+        """Chaves com o prefixo. A API devolve no máximo 1.000 por página: segue o token."""
+        chaves, token = [], None
+        while True:
+            extra = {"ContinuationToken": token} if token else {}
+            pagina = self.cliente.list_objects_v2(Bucket=self.bucket, Prefix=prefixo, **extra)
+            chaves += [objeto["Key"] for objeto in pagina.get("Contents", [])]
+            if not pagina.get("IsTruncated"):
+                return sorted(chaves)
+            token = pagina["NextContinuationToken"]
 
 
 def r2_do_ambiente() -> R2:

@@ -175,6 +175,15 @@ class S3Falso:
     def put_object(self, Bucket, Key, Body):  # noqa: N803 (nomes da API do boto3)
         self.objetos[(Bucket, Key)] = Body
 
+    def list_objects_v2(self, Bucket, Prefix, ContinuationToken=None):  # noqa: N803
+        """Páginas de 2 chaves (a de verdade tem 1.000): força o código a seguir o token."""
+        chaves = sorted(k for b, k in self.objetos if b == Bucket and k.startswith(Prefix))
+        comeco = int(ContinuationToken or 0)
+        pagina = {"Contents": [{"Key": k} for k in chaves[comeco : comeco + 2]]}
+        if comeco + 2 < len(chaves):
+            pagina |= {"IsTruncated": True, "NextContinuationToken": str(comeco + 2)}
+        return pagina
+
     def get_object(self, Bucket, Key):  # noqa: N803
         if self.codigo_erro or (Bucket, Key) not in self.objetos:
             erro = {"Error": {"Code": self.codigo_erro or "NoSuchKey"}}
@@ -296,3 +305,13 @@ def test_anotacao_do_actions_numa_linha_so():
     linha = rodar.tabela_markdown([parada], None)
     assert "| boia_rj4 | atrasada | 0.0 | 0 | `sem coleta boa há 48 h` |" in linha
     assert "log: `nenhum`" in linha
+
+
+def test_r2_lista_todas_as_paginas_e_local_tambem(tmp_path):
+    chaves = [f"execucoes/dt=2026-11-30/{h:02d}2314.json" for h in range(0, 24, 3)]
+    for armazem in (R2(S3Falso(), "praia-raw"), Local(tmp_path)):
+        for chave in reversed(chaves):
+            armazem.salvar(chave, b"{}")
+        armazem.salvar("execucoes/dt=2026-12-01/002311.json", b"{}")
+        assert armazem.listar("execucoes/dt=2026-11-30/") == chaves  # 8 = 4 páginas de 2
+        assert armazem.listar("execucoes/dt=2026-11-29/") == []
