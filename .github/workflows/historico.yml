@@ -1,0 +1,53 @@
+name: historico
+
+# Carga histórica do Open-Meteo (MF-WAM, ERA5-ocean, ERA5 de tempo) para o R2.
+# Só manual: roda uma vez, e de novo quando quiser completar o ano corrente.
+# Pode cair no meio: rodar de novo continua de onde parou (ano pronto não é baixado).
+on:
+  workflow_dispatch:
+    inputs:
+      modelos:
+        description: "Modelos separados por espaço (vazio = todos: mfwam era5_ocean era5_terra era5_mar)"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: historico
+  cancel-in-progress: false
+
+jobs:
+  historico:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60 # peso total ~4.550 a 250/min: ~18 min
+    env:
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      R2_ENDPOINT: ${{ vars.R2_ENDPOINT }}
+      R2_BUCKET: ${{ vars.R2_BUCKET }}
+      MODELOS: ${{ inputs.modelos && format('--modelos {0}', inputs.modelos) || '' }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - run: pip install -r requirements.txt
+
+      - name: baixar
+        run: python -m historico.openmeteo $MODELOS
+
+      # Roda mesmo se o passo anterior falhou: mostra o que já chegou e o que falta.
+      - name: conferir
+        if: always()
+        run: |
+          {
+            echo '```'
+            python -m historico.openmeteo $MODELOS --conferir
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
