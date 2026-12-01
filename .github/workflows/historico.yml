@@ -21,13 +21,19 @@ concurrency:
 jobs:
   historico:
     runs-on: ubuntu-latest
-    timeout-minutes: 60 # peso total ~4.550 a 250/min: ~18 min
+    # Peso total ~4.550 a 250/min = ~18 min no papel. Em 01/12, do runner, um pedido sim
+    # outro não levou ~45 s a mais (o tempo de 2 timeouts de 20 s + novas tentativas); do PC
+    # o mesmo pedido leva 2 s. Carga grande: rodar do PC. Aqui: completar o ano corrente.
+    timeout-minutes: 60
     env:
       R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
       R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       R2_ENDPOINT: ${{ vars.R2_ENDPOINT }}
       R2_BUCKET: ${{ vars.R2_BUCKET }}
       MODELOS: ${{ inputs.modelos && format('--modelos {0}', inputs.modelos) || '' }}
+      # Sem isso o Python segura o print num buffer quando a saída não é um terminal:
+      # em 01/12 o passo ficou 40 min mostrando só a linha do comando.
+      PYTHONUNBUFFERED: "1"
     steps:
       - uses: actions/checkout@v5
 
