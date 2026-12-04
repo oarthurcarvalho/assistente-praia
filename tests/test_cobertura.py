@@ -2,6 +2,8 @@ import csv
 import json
 from datetime import date, datetime
 
+import pytest
+
 from coletor import cobertura
 from coletor.armazenamento import Local
 from coletor.execucao import chave_execucao
@@ -77,3 +79,31 @@ def test_csv_refazer_um_dia_troca_a_linha_sem_duplicar(tmp_path):
         ("2026-11-28", "0"),
         ("2026-11-29", "7"),
     ]
+
+
+@pytest.mark.parametrize(
+    ("agora", "ultimo"),
+    [("2026-12-03T01:15", "2026-12-02"),  # o cron das 03h de 02/12 que rodou 22 h atrasado
+     ("2026-12-03T00:40", "2026-12-01"),  # o bloco das 21:23 de 02/12 ainda está fechando
+     ("2026-12-03T00:53", "2026-12-02"),
+     ("2026-12-02T03:00", "2026-12-01")],  # o horário marcado
+)  # fmt: skip
+def test_ultimo_dia_completo(agora, ultimo):
+    quando = datetime.fromisoformat(f"{agora}+00:00")
+    assert cobertura.ultimo_dia_completo(quando) == date.fromisoformat(ultimo)
+
+
+def test_dia_pulado_pelo_cron_atrasado_entra_na_proxima():
+    medidos = {"2026-11-27", "2026-11-28", "2026-11-29", "2026-11-30", "2026-12-02"}
+    agora = datetime.fromisoformat("2026-12-03T01:15+00:00")
+    assert cobertura.dias_pendentes(agora, medidos) == [date(2026, 11, 26), date(2026, 12, 1)]
+    medidos |= {"2026-11-26", "2026-12-01"}
+    assert cobertura.dias_pendentes(agora, medidos) == []  # rodar de novo não refaz nada
+
+
+def test_dias_medidos_le_o_relatorio(tmp_path):
+    caminho = tmp_path / "cobertura.csv"
+    assert cobertura.dias_medidos(caminho) == set()
+    linha = {c: 0 for c in cobertura.COLUNAS}
+    cobertura.gravar_csv(caminho, cobertura.COLUNAS, [{**linha, "data": "2026-12-02"}])
+    assert cobertura.dias_medidos(caminho) == {"2026-12-02"}

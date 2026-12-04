@@ -1,6 +1,6 @@
 """A coleta se mede sozinha: quantas das 8 execuções do dia aconteceram, e com que atraso.
 
-    python -m coletor.cobertura                          # ontem (UTC)
+    python -m coletor.cobertura                          # todo dia completo ainda não medido
     python -m coletor.cobertura 2026-11-28 2026-11-29    # dias escolhidos (refaz a linha)
 
 Lê os logs execucoes/dt=D/ do R2 e grava duas tabelas no repositório:
@@ -30,6 +30,10 @@ MARCA = time(0, 23)  # o 1º horário do dia; os outros vêm a cada BLOCO
 BLOCO = timedelta(hours=3)
 ESPERADAS = 8
 META = 0.9  # abaixo disso abre issue
+# O bloco das 21:23 de D vai até 00:23 de D+1; a sobra cobre a execução que começou
+# um pouco antes disso e ainda está gravando o log.
+SOBRA = timedelta(minutes=30)
+JANELA_DIAS = 7  # olha a última semana: dia que faltou (cron atrasado, job perdido) entra
 
 RELATORIO = Path("relatorios/cobertura.csv")
 RELATORIO_FONTES = Path("relatorios/cobertura_fontes.csv")
@@ -45,6 +49,33 @@ def blocos(dia: date) -> list[datetime]:
     """Os 8 horários marcados do dia, em UTC."""
     primeiro = datetime.combine(dia, MARCA, UTC)
     return [primeiro + i * BLOCO for i in range(ESPERADAS)]
+
+
+def ultimo_dia_completo(agora: datetime) -> date:
+    """O dia mais recente cujos 8 blocos já fecharam (às 00:23 + sobra do dia seguinte).
+
+    Volta o relógio 00:23 + sobra: antes das 00:53, "hoje" ainda conta como ontem.
+    """
+    recuado = agora - SOBRA - timedelta(hours=MARCA.hour, minutes=MARCA.minute)
+    return recuado.date() - timedelta(days=1)
+
+
+def dias_pendentes(agora: datetime, medidos: set[str]) -> list[date]:
+    """Dias completos da última semana que ainda não estão no relatório.
+
+    Não depende de quando o cron roda: o schedule do GitHub atrasou 17 h e 22 h em
+    01 e 02/12, e "medir ontem" mediu 30/11 duas vezes e pulou 01/12.
+    """
+    ultimo = ultimo_dia_completo(agora)
+    semana = [ultimo - timedelta(days=i) for i in range(JANELA_DIAS - 1, -1, -1)]
+    return [dia for dia in semana if dia.isoformat() not in medidos]
+
+
+def dias_medidos(caminho: Path = RELATORIO) -> set[str]:
+    if not caminho.exists():
+        return set()
+    with caminho.open(newline="", encoding="utf-8") as arquivo:
+        return {linha["data"] for linha in csv.DictReader(arquivo)}
 
 
 def logs_do_dia(armazem, dia: date) -> list[dict]:
@@ -144,18 +175,20 @@ def tabela_markdown(resumos: list[dict]) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m coletor.cobertura")
-    parser.add_argument("dias", nargs="*", type=date.fromisoformat, help="AAAA-MM-DD; padrão ontem")
+    parser.add_argument(
+        "dias", nargs="*", type=date.fromisoformat, help="AAAA-MM-DD; padrão: os pendentes"
+    )
     parser.add_argument("--local", action="store_true", help="lê de dados/ e não do R2")
     args = parser.parse_args(argv)
 
     load_dotenv()
     armazem = Local() if args.local else r2_do_ambiente()
-    dias = args.dias or [datetime.now(UTC).date() - timedelta(days=1)]
+    dias = args.dias or dias_pendentes(datetime.now(UTC), dias_medidos())
     resumos = [cobertura_dia(armazem, dia) for dia in dias]
 
     gravar_csv(RELATORIO, COLUNAS, resumos)
     gravar_csv(RELATORIO_FONTES, COLUNAS_FONTES, [ln for r in resumos for ln in linhas_fontes(r)])
-    tabela = tabela_markdown(resumos)
+    tabela = tabela_markdown(resumos) if resumos else "nenhum dia pendente\n"
     print(tabela)
 
     resumo = os.environ.get("GITHUB_STEP_SUMMARY")
