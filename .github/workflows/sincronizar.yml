@@ -1,0 +1,48 @@
+name: sincronizar
+
+# R2 -> Volume workspace.praia.raw, todo dia às 04h UTC (depois da cobertura das 03h).
+# Sobe só a diferença: se o schedule do GitHub atrasar ou pular um dia, a próxima
+# execução leva tudo o que faltou. Também avisa quando o token do Databricks vai vencer.
+on:
+  schedule:
+    - cron: "0 4 * * *"
+  workflow_dispatch:
+    inputs:
+      simular:
+        description: "Só mostrar o que subiria"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sincronizar
+  cancel-in-progress: false
+
+jobs:
+  sincronizar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30 # a 1ª carga é a maior; depois, 1 dia de coleta (~100 arquivos)
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - run: pip install -r requirements.txt
+
+      - name: sincronizar
+        env:
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_ENDPOINT: ${{ vars.R2_ENDPOINT }}
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
+          DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST }}
+          DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+          SIMULAR: ${{ inputs.simular && '--simular' || '' }}
+          PYTHONUNBUFFERED: "1"
+        run: python -m coletor.sincronizar $SIMULAR

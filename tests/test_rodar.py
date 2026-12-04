@@ -179,7 +179,12 @@ class S3Falso:
         """Páginas de 2 chaves (a de verdade tem 1.000): força o código a seguir o token."""
         chaves = sorted(k for b, k in self.objetos if b == Bucket and k.startswith(Prefix))
         comeco = int(ContinuationToken or 0)
-        pagina = {"Contents": [{"Key": k} for k in chaves[comeco : comeco + 2]]}
+        pagina = {
+            "Contents": [
+                {"Key": k, "Size": len(self.objetos[(Bucket, k)])}
+                for k in chaves[comeco : comeco + 2]
+            ]
+        }
         if comeco + 2 < len(chaves):
             pagina |= {"IsTruncated": True, "NextContinuationToken": str(comeco + 2)}
         return pagina
