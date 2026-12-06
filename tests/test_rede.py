@@ -83,3 +83,31 @@ def test_cliente_leva_user_agent_com_link_do_repositorio():
     with rede.criar_cliente() as cliente:
         assert "github.com/oarthurcarvalho/assistente-praia" in cliente.headers["user-agent"]
         assert cliente.timeout.read == rede.TIMEOUT_S
+
+
+def relogio_falso(monkeypatch, inicio=0.0):
+    """time.monotonic que só anda quando o código 'dorme'."""
+    agora = [inicio]
+    monkeypatch.setattr("coletor.rede.time.monotonic", lambda: agora[0])
+    monkeypatch.setattr("coletor.rede.time.sleep", lambda s: agora.__setitem__(0, agora[0] + s))
+    return agora
+
+
+def test_tempo_maximo_desiste_em_vez_de_esperar_o_429(monkeypatch):
+    relogio_falso(monkeypatch)
+    cliente, chamadas = cliente_com([429, 429, 429])
+    with rede.tempo_maximo(90):  # cabe 1 espera de 60 s, não 2
+        with pytest.raises(httpx.HTTPStatusError):
+            rede.baixar("https://exemplo.org", cliente)
+    assert len(chamadas) == 2
+
+
+def test_sem_tempo_nem_comeca_o_pedido(monkeypatch):
+    agora = relogio_falso(monkeypatch)
+    cliente, chamadas = cliente_com([200])
+    with rede.tempo_maximo(10):
+        agora[0] = 11
+        with pytest.raises(rede.SemTempo):
+            rede.baixar("https://exemplo.org", cliente)
+    assert chamadas == []
+    assert rede.baixar("https://exemplo.org", cliente).status_code == 200  # fora do bloco

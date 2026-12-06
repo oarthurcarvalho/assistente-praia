@@ -33,8 +33,11 @@ from coletor.execucao import CHAVE_HASHES, registrar_execucao
 from coletor.observacoes import JANELA, buscar_boia, buscar_ioc
 from coletor.openmeteo import TIPOS, buscar_openmeteo
 from coletor.praias import carregar_praias
-from coletor.rede import criar_cliente
+from coletor.rede import criar_cliente, tempo_maximo
 
+# O job tem 10 min, e checkout + pip levam ~1 min. Com 6 min para buscar sobra tempo para o
+# último pedido (até 20 s de timeout), o estado, o log e o ping: a execução sempre termina.
+TEMPO_MAXIMO_S = 6 * 60
 # Fonte que não vai em toda execução -> horários (UTC) em que ela vence.
 PRAZOS = {"avisos_chm": (9, 21), "boia_rj4": (9,), "ioc_niteroi": (9,)}
 CHAVE_ULTIMAS = "estado/ultimas_coletas.json"  # fonte -> início da última coleta que deu certo
@@ -250,7 +253,7 @@ def main(argv: list[str] | None = None) -> int:
 
     load_dotenv()  # no PC lê o .env; no Actions não há .env e valem os Secrets
     armazem = Local() if args.local else r2_do_ambiente()
-    with criar_cliente() as cliente:
+    with criar_cliente() as cliente, tempo_maximo(TEMPO_MAXIMO_S):
         resultados, chave_log = rodar(cliente, armazem, todas=args.todas, reserva=args.reserva)
 
     no_actions = os.environ.get("GITHUB_ACTIONS") == "true"
