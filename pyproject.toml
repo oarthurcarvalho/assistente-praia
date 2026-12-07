@@ -8,3 +8,7 @@ target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B"]
+
+[tool.ruff.lint.per-file-ignores]
+# spark, display e dbutils são injetados pelo Databricks no notebook
+"notebooks/*" = ["F821"]
