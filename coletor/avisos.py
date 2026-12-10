@@ -3,10 +3,11 @@
     python -m coletor.avisos       # rodar 2 vezes: a 2ª deve dar sem_mudanca
 
 Só grava quando o texto dos avisos muda (sha256 do texto normalizado contra o último).
+Depois de gravar, o parser lê o bruto: parse vazio ou contrato quebrado vira falha da fonte
+no log, com o bruto já guardado (coletor/parsers/avisos.py).
 """
 
 import gzip
-import html
 import re
 from datetime import UTC, datetime
 
@@ -14,6 +15,7 @@ import httpx
 
 from coletor.armazenamento import Local, chave_bruto, ler_estado, salvar_estado
 from coletor.execucao import CHAVE_HASHES, mudou, sha256_texto
+from coletor.parsers.avisos import ler_avisos, linhas_html
 from coletor.rede import baixar, criar_cliente
 
 PAGINA_OMM = "https://wwmiws.wmo.int/index.php/metareas/affiche/5"
@@ -49,11 +51,7 @@ def texto_avisos_chm(pagina: str) -> str:
     Fica de fora o resto da página (mapa SVG, menus, "atualizado em ..."), que muda
     sem que os avisos mudem.
     """
-    sem_codigo = re.sub(r"(?is)<(script|style|svg)\b.*?</\1>", " ", pagina)
-    sem_codigo = re.sub(r"(?s)<!--.*?-->", " ", sem_codigo)
-    texto = html.unescape(re.sub(r"<[^>]+>", "\n", sem_codigo))
-    linhas = [" ".join(linha.split()) for linha in texto.splitlines()]
-    texto = "\n".join(linha for linha in linhas if linha)
+    texto = "\n".join(linhas_html(pagina))
     inicio = texto.find("AVISO NR")
     if inicio == -1:
         return ""  # sem aviso vigente (ou layout novo: o parse da semana 3 vai acusar)
@@ -69,10 +67,14 @@ def guardar_se_mudou(
     hashes: dict[str, str],
     agora: datetime,
     salvar,
+    ler=None,
 ) -> dict:
-    """Grava o bruto inteiro (gz) se o texto mudou; atualiza o hash só depois de gravar.
+    """Grava o bruto inteiro (gz) se o texto mudou; depois roda o parser (`ler`).
 
     "bytes" é o que foi gravado (como nas outras fontes): 0 quando não houve mudança.
+    O hash só é atualizado se gravou e o parse deu certo. Parse que falha deixa o hash
+    antigo: a próxima execução grava e tenta de novo, e a fonte segue vermelha até o
+    parser ser corrigido. Um alarme que dispara uma vez e some seria fácil de perder.
     """
     resultado = {"fonte": fonte, "sha256": sha256_texto(texto_hash)}
     if not mudou(fonte, texto_hash, hashes):
@@ -80,8 +82,14 @@ def guardar_se_mudou(
     chave = chave_bruto(fonte, agora, extensao)
     comprimido = gzip.compress(conteudo)
     salvar(chave, comprimido)
+    resultado |= {"bytes": len(comprimido), "chave": chave}
+    if ler is not None:
+        try:
+            resultado["registros"] = len(ler())
+        except Exception as erro:  # parser quebrado não derruba nada: o bruto já está salvo
+            return {**resultado, "status": "falha", "erro": f"parse: {erro}"[:300]}
     hashes[fonte] = resultado["sha256"]
-    return {**resultado, "status": "ok", "bytes": len(comprimido), "chave": chave}
+    return {**resultado, "status": "ok"}
 
 
 def buscar_omm(cliente: httpx.Client, hashes: dict, agora: datetime, salvar) -> list[dict]:
@@ -92,8 +100,11 @@ def buscar_omm(cliente: httpx.Client, hashes: dict, agora: datetime, salvar) -> 
         texto = normalizar_boletim(resposta.text)
         fonte = BOLETINS_OMM[codigo]
         resultados.append(
-            guardar_se_mudou(fonte, resposta.content, texto, "txt.gz", hashes, agora, salvar)
-        )
+            guardar_se_mudou(
+                fonte, resposta.content, texto, "txt.gz", hashes, agora, salvar,
+                ler=lambda f=fonte, t=resposta.text: ler_avisos(f, t),
+            )
+        )  # fmt: skip
     return resultados
 
 
@@ -101,8 +112,9 @@ def buscar_chm(cliente: httpx.Client, hashes: dict, agora: datetime, salvar) -> 
     resposta = baixar(PAGINA_CHM, cliente)
     texto = texto_avisos_chm(resposta.text)
     resultado = guardar_se_mudou(
-        "avisos_chm", resposta.content, texto, "html.gz", hashes, agora, salvar
-    )
+        "avisos_chm", resposta.content, texto, "html.gz", hashes, agora, salvar,
+        ler=lambda: ler_avisos("avisos_chm", resposta.text),
+    )  # fmt: skip
     return [resultado]
 
 

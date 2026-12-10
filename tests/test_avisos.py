@@ -95,7 +95,10 @@ def test_403_no_chm_nao_derruba_a_omm(monkeypatch):
     monkeypatch.setattr(  # sem gravar nada: o teste é só sobre o isolamento das fontes
         avisos,
         "guardar_se_mudou",
-        lambda fonte, conteudo, texto, ext, hashes, agora, salvar: {"fonte": fonte, "status": "ok"},
+        lambda fonte, conteudo, texto, ext, hashes, agora, salvar, ler=None: {
+            "fonte": fonte,
+            "status": "ok",
+        },
     )
 
     def tratador(request):

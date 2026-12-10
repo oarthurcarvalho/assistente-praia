@@ -1,5 +1,6 @@
 import json
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import httpx
 import pytest
@@ -12,7 +13,14 @@ from coletor.observacoes import JANELA, buscar_boia, buscar_ioc
 
 AGORA = datetime(2026, 11, 27, 9, 23, 5, tzinfo=UTC)
 PAGINA_OMM = '<a href="https://wwmiws.wmo.int/x/bulletin_download/WWST02_SBBR/222">WW</a>'
-PAGINA_CHM = "<p>AVISO NR 813/2026</p><p>MAR GROSSO</p><p>Compartilhe:</p>"
+# Avisos de verdade: desde a qua 9 o parser roda depois de gravar, e texto inventado falha.
+BOLETIM = (Path(__file__).parent / "fixtures/avisos/avisos_omm_2026-12-08_122317.txt").read_text()
+PAGINA_CHM = (
+    "<p>METAREA V - AVISOS DE MAU TEMPO</p><h3>ÁREA CHARLIE</h3><p>AVISO NR 851/2026</p>"
+    "<p>AVISO DE VENTO FORTE</p><p>EMITIDO ÀS 1300Z - TER - 08/DEZ/2026</p>"
+    "<p>ÁREA COSTEIRA ENTRE CHUÍ/RS E IMBITUBA/SC ATÉ 300MN DA COSTA A PARTIR DE 091200Z. "
+    "VENTO NE/N FORÇA 7 COM RAJADAS FORÇA 8.</p><p>VÁLIDO ATÉ 110000Z.</p><p>Compartilhe:</p>"
+)
 
 
 def fontes_falsas(falhar: str | None = None, travar: int = 0):
@@ -31,7 +39,7 @@ def fontes_falsas(falhar: str | None = None, travar: int = 0):
         if "open-meteo" in host:
             return httpx.Response(200, json=[{"latitude": -23.0, "longitude": -43.2}] * 8)
         if host == "wwmiws.wmo.int":
-            texto = "WWST02 SBBR 270030\nSECURITE" if "download" in request.url.path else PAGINA_OMM
+            texto = BOLETIM if "download" in request.url.path else PAGINA_OMM
             return httpx.Response(200, text=texto)
         if host == "www.marinha.mil.br":
             return httpx.Response(200, text=PAGINA_CHM)

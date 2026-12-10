@@ -18,6 +18,9 @@ LIMITES = {
     # Vão em toda execução (a cada 3 h): 9 h = 3 execuções seguidas sem previsão.
     **{f"openmeteo_{tipo}": timedelta(hours=9) for tipo in TIPOS},
     # Diárias, ou 2x por dia no CHM: 36 h = o prazo do dia perdido e mais meio dia.
+    # O boletim da OMM é consultado a cada 3 h; sem_mudanca conta como coleta boa. Parse
+    # quebrado (qua 9) deixa a fonte em falha a cada execução: 12 h assim viram alerta.
+    "boletim_omm": timedelta(hours=12),
     "avisos_chm": timedelta(hours=36),
     "boia_rj4": timedelta(hours=36),
     "ioc_niteroi": timedelta(hours=36),
