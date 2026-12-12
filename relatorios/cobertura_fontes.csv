@@ -121,3 +121,12 @@ data,fonte,ok,sem_mudanca,falha,atrasada
 2026-12-10,openmeteo_multimodelo,8,0,0,0
 2026-12-10,openmeteo_tempo_mar,8,0,0,0
 2026-12-10,openmeteo_tempo_terra,8,0,0,0
+2026-12-11,avisos_chm,2,0,0,0
+2026-12-11,avisos_omm,1,2,0,0
+2026-12-11,boia_rj4,1,0,0,0
+2026-12-11,boletim_omm,1,6,1,0
+2026-12-11,ioc_niteroi,1,0,0,0
+2026-12-11,openmeteo_mar,8,0,0,0
+2026-12-11,openmeteo_multimodelo,8,0,0,0
+2026-12-11,openmeteo_tempo_mar,7,0,1,0
+2026-12-11,openmeteo_tempo_terra,7,0,1,0
