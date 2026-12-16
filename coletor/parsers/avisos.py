@@ -162,9 +162,10 @@ INGLES = {
         # WWST02: 071600 UTC DEC 2026 (às vezes sem o UTC)
         _k("ISSUED AT") + rf"\s*(?P<d>\d\s?\d)(?P<hm>\d(?:\s?\d){{3}})\s*(?:{_k('UTC')})?"
         r"\s*(?P<mes>[A-Z]\s?[A-Z]\s?[A-Z])\s*(?P<ano>\d(?:\s?\d){3})"
-        # FQST02: 1500 MON 07/DEC/2026 ou 1400 - THU - 26/NOV/2026
-        r"|" + _k("ISSUED AT") + r"\s*(?P<hm2>\d(?:\s?\d){3})\s*-?\s*[A-Z]{3}\s*-?\s*"
-        r"(?P<d2>\d\s?\d)\s?/\s?(?P<mes2>[A-Z]{3})\s?/\s?(?P<ano2>\d{4})"
+        # FQST02: 1500 MON 07/DEC/2026, 1400 - THU - 26/NOV/2026, 1200Z - SAT - 12/DEC/2026
+        # e 1700 FRI 11DEC2026 (sem as barras, visto em 12/12)
+        r"|" + _k("ISSUED AT") + r"\s*(?P<hm2>\d(?:\s?\d){3})Z?\s*-?\s*[A-Z]{3}\s*-?\s*"
+        r"(?P<d2>\d\s?\d)\s?/?\s?(?P<mes2>[A-Z]{3})\s?/?\s?(?P<ano2>\d{4})"
     ),
     "inicio": _k("STARTING AT") + r"\s*" + _n(6),
     "fim": _k("VALID UNTIL") + r"\s*" + _n(6),
@@ -282,18 +283,30 @@ def _sem_aviso_declarado(texto: str) -> bool:
     return re.search(r"\bNIL\b", texto) is not None
 
 
+# O boletim em inglês às vezes vem com os títulos das partes em português (11/12).
+INICIO_PARTE_UM = (
+    rf"(?:{_k('PART ONE')}\s*-?\s*{_k('WARNINGS')}"
+    rf"|{_k('PARTE UM')}\s*-?\s*{_k('AVISOS DE MAU TEMPO')})"
+)
+INICIO_PARTE_DOIS = rf"(?:{_k('PART TWO')}|{_k('PARTE DOIS')})"
+
+
 def ler_omm(fonte: str, texto: str) -> list[Aviso]:
     corrido = juntar_linhas(consertar_acentos(texto))
     if fonte == "boletim_omm":
-        parte = re.search(
-            _k("PART ONE") + r"\s*-?\s*" + _k("WARNINGS") + "(.*?)" + _k("PART TWO"), corrido
-        )
+        parte = re.search(INICIO_PARTE_UM + "(.*?)" + INICIO_PARTE_DOIS, corrido)
         if parte is None:
             raise ErroDeParse("boletim sem PART ONE - WARNINGS: o layout mudou?")
         corrido = parte.group(1)
     blocos = _blocos(corrido, INICIO_EN)
     if not blocos and not _sem_aviso_declarado(corrido):
         raise ErroDeParse("nenhum WARNING NR e nenhum NIL: o layout mudou?")
+    for bloco in blocos:
+        # 11/12: o aviso 854 veio sem a linha "WARNING NR" e grudou no 853. Sem esta
+        # conferência, o 853 sairia certo e o 854 sumiria sem erro nenhum.
+        if len(re.findall(_k("ISSUED AT"), bloco)) > 1:
+            numero = re.match(INGLES["numero"], bloco).group(1)
+            raise ErroDeParse(f"dois avisos no bloco do {numero}: falta um WARNING NR na origem")
     return [ler_bloco(b, fonte, INGLES) for b in blocos]
 
 

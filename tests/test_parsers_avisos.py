@@ -40,9 +40,13 @@ def utc(*partes) -> datetime:
 # --- fixtures reais -----------------------------------------------------------------
 
 
+# Brutos com defeito na origem: têm de virar ErroDeParse (testados abaixo).
+COM_DEFEITO = ("avisos_chm_2026-12-05_092318", "boletim_omm_2026-12-11_212319")
+
+
 @pytest.mark.parametrize(
     "nome",
-    sorted(p.name for p in FIXTURES.iterdir() if "2026-12-05_092318" not in p.name),
+    sorted(p.name for p in FIXTURES.iterdir() if not p.name.startswith(COM_DEFEITO)),
 )
 def test_todo_fixture_vira_aviso_sem_erro_e_em_utc(nome):
     fonte = nome.split("_2026")[0]
@@ -94,6 +98,26 @@ def test_fqst02_aviso_sem_inicio_vale_desde_a_emissao():
     assert aviso.inicio == aviso.emitido_em
     assert aviso.area == "OCEANIC AREA BETWEEN 36S047W, 30S042W, 30S030W AND 36S030W"
     assert aviso.fim == utc(2026, 12, 5, 12)
+
+
+def test_fqst02_data_sem_barras():
+    avisos = por_numero("boletim_omm", "boletim_omm_2026-12-12_122318.txt")
+    assert avisos[854].emitido_em == utc(2026, 12, 11, 17)  # "1700 FRI 11DEC2026"
+    assert avisos[854].vento_forca_max == 8
+
+
+def test_wwst02_hora_com_z_e_tracos():
+    avisos = por_numero("avisos_omm", "avisos_omm_2026-12-14_002318.txt")
+    assert set(avisos) == {856, 857, 858}
+    assert avisos[856].emitido_em == utc(2026, 12, 12, 12)  # "1200Z - SAT - 12/DEC/2026"
+    assert avisos[856].inicio == utc(2026, 12, 13, 12)
+
+
+def test_boletim_com_partes_em_portugues_e_aviso_sem_numero():
+    # 11/12: "PARTE UM AVISOS DE MAU TEMPO" no boletim em inglês, e o 854 sem "WARNING NR".
+    # O título em português é aceito; o aviso grudado no 853 é alarme, não perda calada.
+    with pytest.raises(ErroDeParse, match="falta um WARNING NR"):
+        ler_avisos("boletim_omm", fixture("boletim_omm_2026-12-11_212319.txt"))
 
 
 def test_chm_em_portugues_com_as_areas_da_metarea():
