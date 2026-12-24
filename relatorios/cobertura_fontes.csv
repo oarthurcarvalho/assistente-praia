@@ -227,3 +227,12 @@ data,fonte,ok,sem_mudanca,falha,atrasada
 2026-12-22,openmeteo_multimodelo,7,0,0,0
 2026-12-22,openmeteo_tempo_mar,7,0,0,0
 2026-12-22,openmeteo_tempo_terra,7,0,0,0
+2026-12-23,avisos_chm,0,2,0,0
+2026-12-23,avisos_omm,1,5,0,0
+2026-12-23,boia_rj4,1,0,1,0
+2026-12-23,boletim_omm,3,5,0,0
+2026-12-23,ioc_niteroi,1,0,0,0
+2026-12-23,openmeteo_mar,8,0,0,0
+2026-12-23,openmeteo_multimodelo,8,0,0,0
+2026-12-23,openmeteo_tempo_mar,8,0,0,0
+2026-12-23,openmeteo_tempo_terra,8,0,0,0
