@@ -1,0 +1,13 @@
+# Roda a cada commit, na sua máquina (pre-commit install, uma vez por clone).
+# O CI (.github/workflows/ci.yml) repete ruff e pytest no GitHub: o pre-commit pega antes,
+# o CI garante para quem pulou o pre-commit.
+repos:
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.0
+    hooks:
+      - id: gitleaks # token, chave ou senha no que vai ser commitado
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.5 # o mesmo ruff do requirements-dev.txt
+    hooks:
+      - id: ruff-check
+      - id: ruff-format
