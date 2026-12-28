@@ -113,7 +113,7 @@ def test_execucao_completa_grava_bruto_estado_e_log(tmp_path):
     assert chave_log == "execucoes/dt=2026-11-27/092305.json"
     log = json.loads(armazem.ler(chave_log))
     assert log["contagem"] == {"ok": 8}
-    assert log["disparo"] in ("local", "workflow_dispatch", "schedule")
+    assert log["disparo"] == "local"  # o conftest tira GITHUB_EVENT_NAME
 
 
 def test_fonte_que_falha_nao_derruba_as_outras(tmp_path):
