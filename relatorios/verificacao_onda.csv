@@ -1,0 +1,10 @@
+modelo,lead_h,n,vies_m,mae_m,rmse_m
+ecmwf_wam025,24,183,-0.161,0.17,0.235
+meteofrance_wave,24,183,0.172,0.191,0.221
+ncep_gfswave025,24,183,-0.171,0.187,0.261
+ecmwf_wam025,48,175,-0.14,0.154,0.206
+meteofrance_wave,48,175,0.17,0.199,0.237
+ncep_gfswave025,48,175,-0.128,0.152,0.211
+ecmwf_wam025,72,167,-0.157,0.167,0.225
+meteofrance_wave,72,167,0.141,0.189,0.227
+ncep_gfswave025,72,167,-0.135,0.157,0.219
